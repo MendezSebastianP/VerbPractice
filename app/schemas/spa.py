@@ -108,6 +108,7 @@ class SettingsPatchPayload(CsrfPayload):
 
 
 class AddWordPayload(CsrfPayload):
+    add_to_pool: bool = True
     input_text: str = Field(min_length=1, max_length=128)
     context: str | None = Field(default=None, max_length=512)
     question: str | None = Field(default=None, max_length=512)

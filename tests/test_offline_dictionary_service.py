@@ -4,6 +4,7 @@ import json
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -38,12 +39,14 @@ from app.routers.words import (
     list_user_words,
     priority_queue,
     select_word_sense,
+    save_word_lookup,
     word_history,
 )
 from app.schemas.spa import (
     AddWordOfflinePayload,
     AddWordPayload,
     DeleteUserWordPayload,
+    ExpandWordPayload,
     SelectWordSensePayload,
 )
 from app.services.offline_dictionary_service import find_ranked_sense
@@ -945,8 +948,9 @@ async def test_private_lookup_rows_are_scoped_by_user(sqlite_session):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("add_to_pool", [True, False])
 async def test_add_endpoint_stores_context_and_question_only_in_private_lookup(
-    sqlite_session, monkeypatch
+    sqlite_session, monkeypatch, add_to_pool
 ):
     en, fr = await _languages(sqlite_session)
     word = Word(text="bank", language_id=en.id)
@@ -964,6 +968,7 @@ async def test_add_endpoint_stores_context_and_question_only_in_private_lookup(
         user_id=user.id,
         learning_language_id=en.id,
         mother_tongue_language_id=fr.id,
+        force_unlock_added_words=True,
     )
     sqlite_session.add_all([profile, preference])
     await sqlite_session.flush()
@@ -1009,6 +1014,7 @@ async def test_add_endpoint_stores_context_and_question_only_in_private_lookup(
         payload=AddWordPayload(
             csrf_token="x",
             input_text="bank",
+            add_to_pool=add_to_pool,
             context="They sat beside the river.",
             question="What does it mean here?",
             context_source="manual",
@@ -1032,6 +1038,31 @@ async def test_add_endpoint_stores_context_and_question_only_in_private_lookup(
     assert response["lookup_id"] == lookup.id
     assert response["reportable"] is False
     assert await sqlite_session.scalar(select(func.count(WordSense.id))) == 0
+
+    assert response["saved_to_pool"] is add_to_pool
+    assert await sqlite_session.scalar(select(func.count(UserAddedWord.id))) == int(add_to_pool)
+    assert await sqlite_session.scalar(select(func.count(UserProgress.id))) == int(add_to_pool)
+    if not add_to_pool:
+        outsider = User(username="other-lookup-owner", password_hash="x")
+        sqlite_session.add(outsider)
+        await sqlite_session.flush()
+        with pytest.raises(HTTPException) as denied:
+            await save_word_lookup(
+                request=object(), lookup_id=lookup.id,
+                payload=ExpandWordPayload(csrf_token="x"),
+                auth=AuthContext(user=outsider, profile=profile), db=sqlite_session,
+            )
+        assert denied.value.status_code == 404
+        for _ in range(2):
+            saved = await save_word_lookup(
+                request=object(), lookup_id=lookup.id,
+                payload=ExpandWordPayload(csrf_token="x"),
+                auth=AuthContext(user=user, profile=profile), db=sqlite_session,
+            )
+            assert saved["saved_to_pool"] is True
+        assert await sqlite_session.scalar(select(func.count(UserAddedWord.id))) == 1
+        assert await sqlite_session.scalar(select(func.count(UserProgress.id))) == 1
+        assert lookup.result_data["saved_to_pool"] is True
 
 
 @pytest.mark.asyncio
@@ -1620,8 +1651,9 @@ async def test_distinct_manual_source_definition_is_preserved(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("saved_to_pool", [True, False])
 async def test_user_can_replace_ranked_sense_on_private_lookup(
-    sqlite_session, monkeypatch
+    sqlite_session, monkeypatch, saved_to_pool
 ):
     en, fr = await _languages(sqlite_session)
     user = User(username="sense-owner", password_hash="x")
@@ -1685,7 +1717,7 @@ async def test_user_can_replace_ranked_sense_on_private_lookup(
         source_language_id=en.id,
         target_language_id=fr.id,
         context="They sat beside the river.",
-        result_data={"definition_language_code": "FR"},
+        result_data={"definition_language_code": "FR", "saved_to_pool": saved_to_pool},
         ranking_method="intfloat/multilingual-e5-small",
     )
     sqlite_session.add_all([added, lookup])
@@ -1723,4 +1755,4 @@ async def test_user_can_replace_ranked_sense_on_private_lookup(
     assert lookup.selected_sense_id == river.id
     assert lookup.result_data["definition_language_code"] == "FR"
     assert lookup.ranking_method == "user_selected"
-    assert added.selected_sense_id == river.id
+    assert added.selected_sense_id == (river.id if saved_to_pool else financial.id)

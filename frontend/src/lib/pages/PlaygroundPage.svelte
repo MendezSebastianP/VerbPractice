@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ThreeWordExperiments from '../components/playground/ThreeWordExperiments.svelte';
   import { onMount, tick } from 'svelte';
   import { api, ApiError } from '../api';
   import type { SemanticGradePayload, SemanticGradeResponse } from '../types';
@@ -601,6 +602,7 @@
   />
 </svelte:head>
 
+<ThreeWordExperiments />
 <section class="meaning-lab">
   <header class="lab-hero">
     <div class="hero-copy">

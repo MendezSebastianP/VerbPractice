@@ -36,6 +36,9 @@
   let contextHint = '';
   let questionHint = '';
   let adding = false;
+  let lookupOnly = false;
+  let savingLookups = new Set<number>();
+  let ocrController: AbortController | null = null;
   let entryBusy = false;
 
   // Source → output language pair (any combination). Equal codes request a
@@ -170,7 +173,7 @@
     !!result.detected_input_language &&
     result.detected_input_language.toUpperCase() !== result.learning_language_code.toUpperCase() &&
     result.detected_input_language.toUpperCase() !== result.mother_tongue_code.toUpperCase();
-  $: entryBusy = adding || photoSubmitting || expanding || selectingSenseId !== null;
+  $: entryBusy = adding || photoSubmitting || expanding || selectingSenseId !== null || savingLookups.size > 0;
 
   function isFoundResult(payload: AddWordResponse): payload is AddedWordResult {
     return payload.status !== 'not_found';
@@ -295,6 +298,7 @@
     try {
       const response = await api.addWord({
         input_text: text,
+        add_to_pool: !lookupOnly,
         context: contextHint.trim() || undefined,
         question: questionHint.trim() || undefined,
         context_source: 'manual',
@@ -315,7 +319,7 @@
         if (response.status === 'corrected') {
           notify(`Corrected "${response.original_input}" → "${response.text}".`, 'info');
         } else {
-          notify(`Added "${response.text}".`, 'success');
+          notify(`${response.saved_to_pool ? 'Added' : 'Looked up'} "${response.text}".`, 'success');
         }
         try {
           const hist = await api.wordHistory(20);
@@ -331,6 +335,22 @@
       notify(err instanceof ApiError ? err.message : 'Unable to add word', 'error');
     } finally {
       adding = false;
+    }
+  }
+
+  async function saveLookup(entry: AddedWordResult, cardId?: number): Promise<void> {
+    if (savingLookups.has(entry.lookup_id)) return;
+    savingLookups = new Set(savingLookups).add(entry.lookup_id);
+    try {
+      const update = await api.saveWordLookup(entry.lookup_id, csrfToken);
+      if (cardId !== undefined) patchCard(cardId, { result: { ...entry, ...update } });
+      else if (result?.lookup_id === entry.lookup_id) result = { ...result, ...update };
+      manageLoadedPair = '';
+      notify('Added to your pool.', 'success');
+    } catch (err) {
+      notify(err instanceof ApiError ? err.message : 'Unable to save word', 'error');
+    } finally {
+      savingLookups = new Set([...savingLookups].filter((id) => id !== entry.lookup_id));
     }
   }
 
@@ -355,7 +375,7 @@
   }
 
   async function chooseResultSense(senseId: number): Promise<void> {
-    if (!result || result.selected_sense_id === senseId || selectingSenseId !== null) {
+    if (!result || result.selected_sense_id === senseId || entryBusy) {
       return;
     }
     const activeResult = result;
@@ -584,6 +604,7 @@
       notify('Pick the text language first.', 'error');
       return;
     }
+    ocrController?.abort();
     const replacingPhoto = photoPhase !== 'idle';
     result = null;
     notFound = null;
@@ -606,9 +627,7 @@
     selectedTokens = new Set();
     selectionDrafts = {};
     crop = { x: 0, y: 0, w: 1, h: 1 };
-    // The happy path goes straight from capture to selectable word boxes.
-    // Cropping remains available after recognition, or automatically on a miss.
-    void readText();
+    photoPhase = 'crop';
   }
 
   // crop interactions (pointer events cover mouse + touch)
@@ -683,26 +702,34 @@
       canvas.width = Math.max(1, Math.round(sw * scale));
       canvas.height = Math.max(1, Math.round(sh * scale));
       const ctx = canvas.getContext('2d');
-      if (!ctx) return pickedFile;
+      if (!ctx) {
+        bitmap.close();
+        throw new Error('Image cropping is unavailable');
+      }
       ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
       bitmap.close();
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-      return blob ?? pickedFile;
+      if (!blob) throw new Error('Unable to crop image');
+      return blob;
     } catch {
-      // Older browsers: upload the original; the server downscales too.
-      return pickedFile;
+      throw new Error('Unable to crop this image. Try a JPEG or PNG photo.');
     }
   }
 
   async function readText(): Promise<void> {
+    ocrController?.abort();
+    const controller = new AbortController();
+    ocrController = controller;
     photoPhase = 'reading';
     selectedTokens = new Set();
     selectionDrafts = {};
     try {
       const blob = await cropAndScale();
+      if (controller.signal.aborted) return;
       if (croppedUrl) URL.revokeObjectURL(croppedUrl);
       croppedUrl = URL.createObjectURL(blob);
-      const response = await api.ocrExtract(blob, sourceCode.toLowerCase(), csrfToken);
+      const response = await api.ocrExtract(blob, sourceCode.toLowerCase(), csrfToken, controller.signal);
+      if (controller.signal.aborted) return;
       if (!response.text.trim()) {
         notify('No text found — try a closer shot or a tighter crop.', 'error');
         photoPhase = 'crop';
@@ -717,7 +744,8 @@
       ocrWords = response.words;
       photoPhase = 'review';
     } catch (err) {
-      notify(err instanceof ApiError ? err.message : 'Unable to read the photo', 'error');
+      if (controller.signal.aborted) return;
+      notify(err instanceof Error ? err.message : 'Unable to read the photo', 'error');
       photoPhase = 'crop';
     }
   }
@@ -728,6 +756,10 @@
       next.delete(index);
     } else {
       next.add(index);
+    }
+    if (next.size > 3) {
+      notify('Select up to 3 words at a time.', 'info');
+      return;
     }
     const activeKeys = new Set(groupSelection(next).map(selectionKey));
     selectionDrafts = Object.fromEntries(
@@ -744,6 +776,8 @@
   }
 
   function openCrop(): void {
+    ocrController?.abort();
+    ocrWords = [];
     selectedTokens = new Set();
     selectionDrafts = {};
     photoPhase = 'crop';
@@ -881,6 +915,7 @@
       try {
         const response = await api.addWord({
           input_text: word,
+          add_to_pool: !lookupOnly,
           context,
           question: batchQuestion || undefined,
           context_source: 'photo',
@@ -909,7 +944,7 @@
 
     photoSubmitting = false;
     if (addedThisBatch > 0) {
-      notify(`${addedThisBatch} ${addedThisBatch === 1 ? 'entry' : 'entries'} defined and added to your pool.`, 'success');
+      notify(`${addedThisBatch} ${addedThisBatch === 1 ? 'entry' : 'entries'} ${lookupOnly ? 'looked up' : 'defined and added to your pool'}.`, 'success');
       questionHint = '';
       try {
         const hist = await api.wordHistory(20);
@@ -958,6 +993,7 @@
   }
 
   function resetPhoto(): void {
+    ocrController?.abort();
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (croppedUrl) URL.revokeObjectURL(croppedUrl);
     previewUrl = '';
@@ -972,6 +1008,7 @@
 
   onMount(load);
   onDestroy(() => {
+    ocrController?.abort();
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (croppedUrl) URL.revokeObjectURL(croppedUrl);
   });
@@ -1050,6 +1087,10 @@
           {/if}
         </div>
 
+        <label class="lookup-mode">
+          <input type="checkbox" bind:checked={lookupOnly} disabled={entryBusy} />
+          Look up only — choose what to add to my pool
+        </label>
         {#if photoPhase === 'idle'}
           <div class="question-stage" style="margin-top: 1.25rem;" data-tour="add-input">
             <p class="eyebrow">Word or compound word</p>
@@ -1189,7 +1230,7 @@
               on:pointerup={cropPointerUp}
               on:pointercancel={cropPointerUp}
             >
-              {#each ['nw', 'ne', 'sw', 'se'] as corner}
+              {#each ['nw', 'ne', 'sw', 'se', 'n', 's'] as corner}
                 <button
                   type="button"
                   class={`crop-handle crop-${corner}`}
@@ -1202,7 +1243,16 @@
               {/each}
             </div>
           </div>
+          <label>Top edge
+            <input aria-label="Crop top edge" type="range" min="0" max={Math.round((crop.y + crop.h - MIN_CROP) * 100)} value={crop.y * 100}
+              on:input={(e) => { const y = +e.currentTarget.value / 100; crop = { ...crop, y, h: crop.y + crop.h - y }; }} />
+          </label>
+          <label>Bottom edge
+            <input aria-label="Crop bottom edge" type="range" min={Math.ceil((crop.y + MIN_CROP) * 100)} max="100" value={(crop.y + crop.h) * 100}
+              on:input={(e) => { crop = { ...crop, h: +e.currentTarget.value / 100 - crop.y }; }} />
+          </label>
           <div class="review-actions">
+            <button class="ghost-button" type="button" on:click={() => crop = { x: 0, y: 0, w: 1, h: 1 }}>Full image</button>
             <button class="primary-button" type="button" on:click={() => void readText()}>
               Scan this area
             </button>
@@ -1218,13 +1268,14 @@
             </div>
           {/if}
           <p class="translate-note translating">Reading the text…</p>
+          <button class="ghost-button" type="button" on:click={openCrop}>Crop and scan again</button>
         </div>
       {:else if photoPhase === 'review'}
         <div class="review-stage" in:fly={{ y: 20, duration: 200 }}>
           <div class="photo-review-heading">
             <div>
               <p class="eyebrow">Select from the photo</p>
-              <p class="photo-instruction">Tap a word. Select neighbours for one compound word.</p>
+              <p class="photo-instruction">Select up to 3 words. Neighbours form one compound word.</p>
             </div>
             {#if ocrWords.length > 0}
               <span class="detected-count">{ocrWords.length} detected</span>
@@ -1395,6 +1446,12 @@
               </p>
               <h3>{card.result.text}</h3>
             </div>
+            {#if card.result.saved_to_pool === false}
+              <button class="primary-button" type="button" disabled={savingLookups.has(card.result.lookup_id) || card.selectingSenseId != null}
+                on:click={() => card.result && saveLookup(card.result, card.id)}>
+                {savingLookups.has(card.result.lookup_id) ? 'Adding…' : 'Add to pool'}
+              </button>
+            {:else}
             <button
               class="ghost-button undo-button"
               type="button"
@@ -1403,6 +1460,7 @@
             >
               {card.undoing ? 'Removing…' : 'Undo'}
             </button>
+            {/if}
           </div>
 
           {#if card.result.status === 'corrected'}
@@ -1432,7 +1490,7 @@
                     <button
                       class="ghost-button"
                       type="button"
-                      disabled={card.selectingSenseId != null || candidate.id === card.result.selected_sense_id}
+                      disabled={card.selectingSenseId != null || savingLookups.has(card.result.lookup_id) || candidate.id === card.result.selected_sense_id}
                       on:click={() => void chooseCardSense(card, candidate.id)}
                     >
                       {#if candidate.part_of_speech}
@@ -1593,7 +1651,11 @@
             </p>
             <h2>{result.text}</h2>
           </div>
-          {#if result.force_unlocked}
+          {#if result.saved_to_pool === false}
+            <button class="primary-button" type="button" disabled={savingLookups.has(result.lookup_id) || selectingSenseId !== null} on:click={() => result && saveLookup(result)}>
+              {savingLookups.has(result.lookup_id) ? 'Adding…' : 'Add to pool'}
+            </button>
+          {:else if result.force_unlocked}
             <span class="pill-chip reward-pill">unlocked now</span>
           {:else if !result.practice_eligible}
             <span class="pill-chip">saved definition</span>
@@ -1643,7 +1705,7 @@
                     class="sense-option"
                     class:sense-chosen={candidate.id === result.selected_sense_id}
                     type="button"
-                    disabled={selectingSenseId !== null || candidate.id === result.selected_sense_id}
+                    disabled={entryBusy || candidate.id === result.selected_sense_id}
                     on:click={() => void chooseResultSense(candidate.id)}
                   >
                     {#if candidate.part_of_speech}
@@ -2339,6 +2401,9 @@
     border-radius: 6px;
   }
 
+  .lookup-mode { display: flex; align-items: center; gap: .6rem; margin-top: 1rem; font-size: .9rem; }
+  .crop-n { left: calc(50% - 22px); top: -14px; width: 44px; cursor: ns-resize; }
+  .crop-s { left: calc(50% - 22px); bottom: -14px; width: 44px; cursor: ns-resize; }
   .crop-nw { left: -14px; top: -14px; cursor: nwse-resize; }
   .crop-ne { right: -14px; top: -14px; cursor: nesw-resize; }
   .crop-sw { left: -14px; bottom: -14px; cursor: nesw-resize; }

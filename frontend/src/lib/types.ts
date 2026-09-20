@@ -643,6 +643,7 @@ export interface DisplayDefinition {
 }
 
 export interface AddedWordResult {
+  saved_to_pool?: boolean;
   status: AddWordStatus;
   original_input: string;
   detected_input_language: string | null;

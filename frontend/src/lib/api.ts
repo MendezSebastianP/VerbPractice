@@ -161,6 +161,7 @@ export const api = {
     ),
   listLanguages: () => request<{ languages: LanguageEntry[] }>('/api/languages'),
   addWord: (payload: {
+    add_to_pool?: boolean;
     input_text: string;
     context?: string;
     question?: string;
@@ -169,17 +170,21 @@ export const api = {
     mother_lang_code?: string;
     csrf_token: string;
   }) => request<AddWordResponse>('/api/words/add', { method: 'POST', body: JSON.stringify(payload) }),
+  saveWordLookup: (lookupId: number, csrf_token: string) =>
+    request<{ saved_to_pool: boolean; force_unlocked: boolean }>(`/api/words/lookups/${lookupId}/save`, {
+      method: 'POST', body: JSON.stringify({ csrf_token }),
+    }),
   selectWordSense: (lookup_id: number, sense_id: number, csrf_token: string) =>
     request<SenseSelectionResult>(`/api/words/lookups/${lookup_id}/sense`, {
       method: 'POST',
       body: JSON.stringify({ sense_id, csrf_token }),
     }),
-  ocrExtract: (image: Blob, lang_code: string, csrf_token: string) => {
+  ocrExtract: (image: Blob, lang_code: string, csrf_token: string, signal?: AbortSignal) => {
     const form = new FormData();
     form.append('image', image, 'subtitle.jpg');
     form.append('lang_code', lang_code);
     form.append('csrf_token', csrf_token);
-    return request<OcrResponse>('/api/words/ocr', { method: 'POST', body: form });
+    return request<OcrResponse>('/api/words/ocr', { method: 'POST', body: form, signal });
   },
   listTags: () => request<{ tags: TagEntry[] }>('/api/tags'),
   listWordSets: () => request<{ sets: WordSetSummary[] }>('/api/word-sets'),

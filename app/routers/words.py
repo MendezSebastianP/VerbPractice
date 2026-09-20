@@ -239,32 +239,35 @@ async def add_word(
     cleaned_context = (payload.context or "").strip() or None
     cleaned_question = (payload.question or "").strip() or None
 
-    existing_added = await db.execute(
-        select(UserAddedWord).where(
-            UserAddedWord.user_id == auth.user.id,
-            UserAddedWord.word_id == result.word.id,
-            UserAddedWord.language_pair == language_pair,
+    added = None
+    if payload.add_to_pool:
+        existing_added = await db.execute(
+            select(UserAddedWord).where(
+                UserAddedWord.user_id == auth.user.id,
+                UserAddedWord.word_id == result.word.id,
+                UserAddedWord.language_pair == language_pair,
+            )
         )
-    )
-    added = existing_added.scalar_one_or_none()
-    if added is None:
-        added = UserAddedWord(
-            user_id=auth.user.id,
-            word_id=result.word.id,
-            language_pair=language_pair,
-            context_hint=cleaned_context,
-            selected_sense_id=result.selected_sense_id,
-        )
-        db.add(added)
+        added = existing_added.scalar_one_or_none()
+        if added is None:
+            added = UserAddedWord(
+                user_id=auth.user.id,
+                word_id=result.word.id,
+                language_pair=language_pair,
+                context_hint=cleaned_context,
+                selected_sense_id=result.selected_sense_id,
+            )
+            db.add(added)
+            await db.flush()
+            await mark_onboarding_feature(db, user_id=auth.user.id, feature="add-word")
+        else:
+            added.context_hint = cleaned_context
+            added.selected_sense_id = result.selected_sense_id
+        # Bump even when the word was already in the pool, so it resurfaces at the
+        # top of "Recent searches"; added_at stays untouched for the unlock queue.
+        added.last_searched_at = datetime.now(timezone.utc)
         await db.flush()
-        await mark_onboarding_feature(db, user_id=auth.user.id, feature="add-word")
-    else:
-        added.context_hint = cleaned_context
-        added.selected_sense_id = result.selected_sense_id
-    # Bump even when the word was already in the pool, so it resurfaces at the
-    # top of "Recent searches"; added_at stays untouched for the unlock queue.
-    added.last_searched_at = datetime.now(timezone.utc)
-    await db.flush()
+    serialized_result["saved_to_pool"] = payload.add_to_pool
 
     private_lookup = UserWordLookup(
         user_id=auth.user.id,
@@ -284,7 +287,7 @@ async def add_word(
     await db.flush()
 
     force_unlocked = False
-    if preference.force_unlock_added_words and not monolingual:
+    if payload.add_to_pool and preference.force_unlock_added_words and not monolingual:
         existing_progress = await db.execute(
             select(UserProgress).where(
                 UserProgress.user_id == auth.user.id,
@@ -321,7 +324,7 @@ async def add_word(
         **serialized_result,
         "general_note": result.general_note,
         "suggested_tags": result.suggested_tags or [],
-        "priority_queue_id": None if monolingual else added.id,
+        "priority_queue_id": None if monolingual or added is None else added.id,
         "lookup_id": private_lookup.id,
         "force_unlocked": force_unlocked,
     }
@@ -394,6 +397,7 @@ async def select_word_sense(
         definition,
         monolingual=learning.id == mother.id,
     )
+    serialized_result["saved_to_pool"] = (private_lookup.result_data or {}).get("saved_to_pool", True)
     private_lookup.selected_sense_id = result.selected_sense_id
     private_lookup.answer = result.question_answer
     private_lookup.result_data = serialized_result
@@ -409,10 +413,58 @@ async def select_word_sense(
         )
     )
     added = added_row.scalar_one_or_none()
-    if added is not None:
+    if added is not None and serialized_result["saved_to_pool"]:
         added.selected_sense_id = result.selected_sense_id
     await db.commit()
     return serialized_result
+
+
+@router.post("/lookups/{lookup_id}/save")
+async def save_word_lookup(
+    request: Request,
+    lookup_id: int,
+    payload: ExpandWordPayload,
+    auth: AuthContext = Depends(require_auth_context),
+    db: AsyncSession = Depends(get_db),
+):
+    validate_csrf(request, payload.csrf_token)
+    lookup = await db.scalar(select(UserWordLookup).where(
+        UserWordLookup.id == lookup_id, UserWordLookup.user_id == auth.user.id,
+    ).with_for_update())
+    if lookup is None:
+        raise HTTPException(status_code=404, detail="Private word lookup not found")
+    source = await db.get(Language, lookup.source_language_id)
+    target = await db.get(Language, lookup.target_language_id)
+    pair = f"{source.code.lower()}_{target.code.lower()}"
+    added = await db.scalar(select(UserAddedWord).where(
+        UserAddedWord.user_id == auth.user.id,
+        UserAddedWord.word_id == lookup.word_id,
+        UserAddedWord.language_pair == pair,
+    ))
+    if added is None:
+        added = UserAddedWord(user_id=auth.user.id, word_id=lookup.word_id, language_pair=pair)
+        db.add(added)
+    added.context_hint = lookup.context
+    added.selected_sense_id = lookup.selected_sense_id
+    added.last_searched_at = datetime.now(timezone.utc)
+    lookup.result_data = {**(lookup.result_data or {}), "saved_to_pool": True}
+    preference = await ensure_user_preference(db, auth.user.id)
+    force_unlocked = False
+    if preference.force_unlock_added_words and source.id != target.id:
+        progress = await db.scalar(select(UserProgress).where(
+            UserProgress.user_id == auth.user.id,
+            UserProgress.item_type == ProgressItemType.WORD,
+            UserProgress.item_id == lookup.word_id,
+            UserProgress.language_pair == pair,
+        ))
+        if progress is None:
+            db.add(UserProgress(user_id=auth.user.id, item_type=ProgressItemType.WORD,
+                item_id=lookup.word_id, language_pair=pair, probability=1000.0,
+                unlocked=True, extra_data={"source": "user_added"}))
+            force_unlocked = True
+    await mark_onboarding_feature(db, user_id=auth.user.id, feature="add-word")
+    await db.commit()
+    return {"saved_to_pool": True, "force_unlocked": force_unlocked}
 
 
 @router.post("/ocr", response_model=OcrExtractResponse)

@@ -32,7 +32,7 @@ from app.db.models import (
     WordTag,
     WordTranslation,
 )
-from app.services.ai_usage import record_ai_usage
+from app.services.ai_usage import ensure_ai_budget, record_ai_usage
 from app.data.tutorial_content import tutorial_definition, tutorial_notes
 from app.services.offline_dictionary_service import (
     RankedSense,
@@ -294,6 +294,8 @@ async def _call_openai_json(
     request_label: str | None = None,
     extra_data: dict[str, object] | None = None,
 ) -> dict:
+    if db is not None:
+        await ensure_ai_budget(db, user_id=user_id)
     response = await client.chat.completions.create(
         model=WORD_AI_MODEL,
         response_format={"type": "json_object"},
@@ -332,6 +334,8 @@ async def _call_openai_text(
     request_label: str | None = None,
     extra_data: dict[str, object] | None = None,
 ) -> str:
+    if db is not None:
+        await ensure_ai_budget(db, user_id=user_id)
     response = await client.chat.completions.create(
         model=WORD_AI_MODEL,
         messages=[

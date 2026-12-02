@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     )
     default_theme: str = Field(default="arcade", alias="DEFAULT_THEME")
     rate_limit_per_minute: int = Field(default=80, alias="RATE_LIMIT_PER_MINUTE")
+    # Paid AI (OpenAI) spending caps over a rolling 24 h window. A request that
+    # would exceed them is refused before the model is called.
+    ai_user_daily_calls: int = Field(default=200, alias="AI_USER_DAILY_CALLS")
+    ai_user_daily_usd: float = Field(default=0.50, alias="AI_USER_DAILY_USD")
+    ai_global_daily_usd: float = Field(default=5.00, alias="AI_GLOBAL_DAILY_USD")
+    chat_max_tokens: int = Field(default=700, alias="CHAT_MAX_TOKENS")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     request_id_header: str = Field(default="X-Request-ID", alias="REQUEST_ID_HEADER")
 

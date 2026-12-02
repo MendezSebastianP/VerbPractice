@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.csrf import validate_csrf
-from app.core.rate_limit import limiter
+from app.core.rate_limit import AI_ROUTE_RATE_LIMIT, limiter, user_or_ip_key
 from app.core.security import AuthContext, require_auth_context
 from app.db.models import (
     Language,
@@ -169,6 +169,7 @@ async def _require_lang_prefs(
 
 
 @router.post("/add")
+@limiter.limit(AI_ROUTE_RATE_LIMIT, key_func=user_or_ip_key)
 async def add_word(
     request: Request,
     payload: AddWordPayload,
@@ -331,6 +332,7 @@ async def add_word(
 
 
 @router.post("/lookups/{lookup_id}/sense")
+@limiter.limit(AI_ROUTE_RATE_LIMIT, key_func=user_or_ip_key)
 async def select_word_sense(
     request: Request,
     lookup_id: int,
@@ -1076,6 +1078,7 @@ async def priority_queue(
 
 
 @router.post("/{word_id}/expand")
+@limiter.limit(AI_ROUTE_RATE_LIMIT, key_func=user_or_ip_key)
 async def expand_word_endpoint(
     word_id: int,
     request: Request,

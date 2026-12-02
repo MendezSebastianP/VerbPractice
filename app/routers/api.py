@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.csrf import get_or_create_csrf_token, validate_csrf
 from app.core.languages import LANGUAGE_DEFINITIONS, format_direction_label
-from app.core.rate_limit import limiter
+from app.core.rate_limit import CHAT_RATE_LIMIT, limiter, user_or_ip_key
 from app.core.security import (
     SESSION_USER_KEY,
     attach_profile_if_missing,
@@ -1225,7 +1225,7 @@ async def chat_state(
 
 
 @router.post("/chat/stream")
-@limiter.limit(f"{settings.rate_limit_per_minute}/minute")
+@limiter.limit(CHAT_RATE_LIMIT, key_func=user_or_ip_key)
 async def chat_stream(
     request: Request,
     payload: ChatStreamPayload,

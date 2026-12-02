@@ -42,6 +42,11 @@ from app.routers.words import (
     save_word_lookup,
     word_history,
 )
+
+# These endpoints are rate-limited with slowapi, which needs a real Starlette
+# Request; the unit tests below call the undecorated functions directly.
+add_word = add_word.__wrapped__
+select_word_sense = select_word_sense.__wrapped__
 from app.schemas.spa import (
     AddWordOfflinePayload,
     AddWordPayload,

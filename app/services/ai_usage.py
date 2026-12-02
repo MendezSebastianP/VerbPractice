@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.models import AIUsageLog, User
+from app.db.session import AsyncSessionLocal
 
 
 # Prices are stored with each row so historical reports stay stable if rates change.
@@ -45,6 +48,62 @@ def estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) ->
     return input_rate, output_rate, cost
 
 
+AI_BUDGET_WINDOW = timedelta(hours=24)
+
+
+class AIBudgetExceeded(RuntimeError):
+    """Raised before a paid AI call when a daily spending cap is reached.
+
+    The message is user-facing (shown as-is by the SPA and the chat UI).
+    """
+
+    def __init__(self, message: str, *, scope: str) -> None:
+        super().__init__(message)
+        self.scope = scope
+
+
+async def ensure_ai_budget(db: AsyncSession, *, user_id: int | None) -> None:
+    """Refuse a paid AI call when the user or the whole app hit their 24 h caps.
+
+    Per user: AI_USER_DAILY_CALLS calls or AI_USER_DAILY_USD dollars.
+    Global: AI_GLOBAL_DAILY_USD dollars across every user.
+    """
+    since = datetime.now(timezone.utc) - AI_BUDGET_WINDOW
+
+    global_cost = (
+        await db.execute(
+            select(func.coalesce(func.sum(AIUsageLog.cost_usd), 0)).where(
+                AIUsageLog.created_at >= since
+            )
+        )
+    ).scalar_one()
+    if float(global_cost or 0) >= settings.ai_global_daily_usd:
+        raise AIBudgetExceeded(
+            "The AI features have reached today's usage limit. Please try again tomorrow.",
+            scope="global",
+        )
+
+    if user_id is None:
+        return
+
+    user_calls, user_cost = (
+        await db.execute(
+            select(
+                func.count(AIUsageLog.id),
+                func.coalesce(func.sum(AIUsageLog.cost_usd), 0),
+            ).where(AIUsageLog.user_id == user_id, AIUsageLog.created_at >= since)
+        )
+    ).one()
+    if (
+        int(user_calls or 0) >= settings.ai_user_daily_calls
+        or float(user_cost or 0) >= settings.ai_user_daily_usd
+    ):
+        raise AIBudgetExceeded(
+            "You have reached your daily limit for AI features. Please try again tomorrow.",
+            scope="user",
+        )
+
+
 async def record_ai_usage(
     db: AsyncSession,
     *,
@@ -72,8 +131,12 @@ async def record_ai_usage(
         request_label=(request_label or "")[:255] or None,
         extra_data=extra_data or {},
     )
-    db.add(row)
-    await db.flush()
+    # Spent money must stay on record even when the surrounding request later
+    # fails and rolls back its own transaction; otherwise failing requests
+    # would not count towards the daily caps. Commit it on its own session.
+    async with AsyncSessionLocal() as usage_db:
+        usage_db.add(row)
+        await usage_db.commit()
     return row
 
 

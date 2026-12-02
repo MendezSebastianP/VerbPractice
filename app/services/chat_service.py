@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.models import ProgressItemType, UserProgress
-from app.services.ai_usage import record_ai_usage
+from app.services.ai_usage import AIBudgetExceeded, ensure_ai_budget, record_ai_usage
 
 
 CHAT_AI_MODEL = "gpt-4o-mini"
@@ -49,6 +49,12 @@ async def stream_chat_response(
         yield "OpenAI API key is not configured. Add OPENAI_API_KEY in .env."
         return
 
+    try:
+        await ensure_ai_budget(db, user_id=user_id)
+    except AIBudgetExceeded as exc:
+        yield str(exc)
+        return
+
     profile_context = await weak_items_context(db, user_id)
     system_prompt = (
         "You are a multilingual tutor for VerbPractice. "
@@ -62,6 +68,7 @@ async def stream_chat_response(
     stream = await client.chat.completions.create(
         model=CHAT_AI_MODEL,
         stream=True,
+        max_tokens=settings.chat_max_tokens,
         stream_options={"include_usage": True},
         messages=[
             {"role": "system", "content": system_prompt},

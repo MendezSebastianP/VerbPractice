@@ -15,6 +15,7 @@ from app.core.observability import RequestLogMiddleware, configure_logging
 from app.core.rate_limit import limiter
 from app.db.models import Language
 from app.db.session import AsyncSessionLocal
+from app.services.ai_usage import AIBudgetExceeded
 from sqlalchemy import select
 from app.routers import (
     admin,
@@ -43,7 +44,17 @@ app.state.limiter = limiter
 
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_handler(_: Request, exc: RateLimitExceeded):
-    return JSONResponse(status_code=429, content={"detail": str(exc.detail)})
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": f"Too many requests ({exc.detail}). Please wait a moment and try again."
+        },
+    )
+
+
+@app.exception_handler(AIBudgetExceeded)
+async def ai_budget_handler(_: Request, exc: AIBudgetExceeded):
+    return JSONResponse(status_code=429, content={"detail": str(exc)})
 
 
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, same_site="lax")

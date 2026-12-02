@@ -57,7 +57,14 @@ async def ai_budget_handler(_: Request, exc: AIBudgetExceeded):
     return JSONResponse(status_code=429, content={"detail": str(exc)})
 
 
-app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, same_site="lax")
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=settings.secret_key,
+    same_site="lax",
+    # Behind the Cloudflare tunnel the public site is HTTPS-only; keep the
+    # session cookie off plain HTTP there. Local/dev runs stay on http.
+    https_only=settings.app_env.strip().lower() == "production",
+)
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(RequestLogMiddleware)
 

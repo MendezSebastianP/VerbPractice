@@ -9,7 +9,7 @@ Cloudflare tunnel as **https://vp.sebmendez.dev**.
 
 | File | Purpose |
 | --- | --- |
-| `verbpractice.service` | Runs uvicorn on `0.0.0.0:8000` with `--proxy-headers`; `Restart=always` + no start-limit so it always comes back |
+| `verbpractice.service` | Runs uvicorn on `127.0.0.1:8000` (loopback only, reached through cloudflared) with `--proxy-headers`; `Restart=always` + no start-limit so it always comes back |
 | `wait_for_pg.sh` | `ExecStartPre`: starts the postgres container and waits (≤30 s) for it to accept connections |
 | `verbpractice-deploy.timer` | Fires the deploy check every 60 s (and 90 s after boot) |
 | `verbpractice-deploy.service` | Oneshot wrapper around `autodeploy.sh` |

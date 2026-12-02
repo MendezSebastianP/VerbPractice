@@ -1,4 +1,5 @@
 # systemd user unit — install to ~/.config/systemd/user/ on the mini PC.
+# Listens on loopback only: cloudflared (on this host) is the only client.
 # --proxy-headers trusts X-Forwarded-* from cloudflared (connects via 127.0.0.1),
 # so the app sees the real client scheme/IP behind the Cloudflare tunnel.
 [Unit]
@@ -11,7 +12,7 @@ StartLimitIntervalSec=0
 [Service]
 WorkingDirectory=%h/VerbPractice
 ExecStartPre=/bin/bash %h/VerbPractice/deploy/wait_for_pg.sh
-ExecStart=%h/VerbPractice/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
+ExecStart=%h/VerbPractice/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=always
 RestartSec=3
 

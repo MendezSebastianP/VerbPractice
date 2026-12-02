@@ -29,7 +29,12 @@ BASELINE_REVISION ?= 1f460095e63c
 POSTGRES_CONTAINER ?= verbpractice-pg
 POSTGRES_IMAGE ?= postgres:16
 POSTGRES_USER ?= postgres
-POSTGRES_PASSWORD ?= postgres
+# No default password: `make db-up` refuses to create the container without
+# one (e.g. POSTGRES_PASSWORD=$$(openssl rand -hex 24) make db-up) — keep it
+# in sync with DATABASE_URL in .env. Starting an existing container needs none.
+POSTGRES_PASSWORD ?=
+# Publish Postgres on loopback only; never on every interface.
+POSTGRES_BIND ?= 127.0.0.1
 POSTGRES_DB ?= verbpractice
 POSTGRES_PORT ?= 5432
 
@@ -125,11 +130,15 @@ db-up:
 	@if docker ps -a --format '{{.Names}}' | grep -qx '$(POSTGRES_CONTAINER)'; then \
 		docker start $(POSTGRES_CONTAINER); \
 	else \
+		if [ -z "$(POSTGRES_PASSWORD)" ]; then \
+			printf "POSTGRES_PASSWORD is required to create $(POSTGRES_CONTAINER), e.g.\n  POSTGRES_PASSWORD=\$$(openssl rand -hex 24) make db-up\n(and put the same password in DATABASE_URL in .env)\n"; \
+			exit 1; \
+		fi; \
 		docker run --name $(POSTGRES_CONTAINER) \
 			-e POSTGRES_USER=$(POSTGRES_USER) \
-			-e POSTGRES_PASSWORD=$(POSTGRES_PASSWORD) \
+			-e POSTGRES_PASSWORD="$(POSTGRES_PASSWORD)" \
 			-e POSTGRES_DB=$(POSTGRES_DB) \
-			-p $(POSTGRES_PORT):5432 \
+			-p $(POSTGRES_BIND):$(POSTGRES_PORT):5432 \
 			-d $(POSTGRES_IMAGE); \
 	fi
 

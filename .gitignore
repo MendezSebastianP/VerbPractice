@@ -22,9 +22,14 @@ __pycache__/
 *.swp
 *.swo
 
-# Environment variables
+# Environment variables (and any copy/backup of them)
 .env
 .env.local
+.env.*
+!.env.example
+
+# Database dumps / backups
+backups/
 
 # Frontend
 frontend/node_modules/

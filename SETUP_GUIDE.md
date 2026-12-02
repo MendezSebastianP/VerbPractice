@@ -12,12 +12,18 @@ make run
 ## 1. Start PostgreSQL
 
 ```bash
+# Generate a strong password and keep it: it goes into DATABASE_URL in .env.
+export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 docker run --name verbpractice-pg \
   -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
   -e POSTGRES_DB=verbpractice \
-  -p 5432:5432 -d postgres:16
+  -p 127.0.0.1:5432:5432 -d postgres:16
 ```
+
+Postgres is published on loopback only (`127.0.0.1`); never expose it on all
+interfaces. `make db-up` does the same and refuses to create the container
+without `POSTGRES_PASSWORD`.
 
 ## 2. Install
 

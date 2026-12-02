@@ -395,7 +395,8 @@ async def ensure_demo_user(session) -> None:
     if user:
         return
 
-    user = User(username="demo", password_hash=hash_password("demo12345"), is_admin=True)
+    # The demo account is public (its password is in the README): never admin.
+    user = User(username="demo", password_hash=hash_password("demo12345"), is_admin=False)
     session.add(user)
     await session.flush()
     session.add(UserProfile(user_id=user.id, xp=0, level=1, streak_days=0, theme_preference="light"))

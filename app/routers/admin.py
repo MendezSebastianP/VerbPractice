@@ -7,7 +7,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import get_current_user
+from app.core.csrf import validate_csrf
+from app.core.security import get_current_user, require_admin_context
 from app.db.models import (
     ChatMessage,
     Language,
@@ -30,7 +31,27 @@ from app.db.session import get_db
 from app.routers.common import render_template, templates
 from app.services.word_ai_service import WordAIError, translate_word
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+# Every /admin/* route requires a logged-in admin: anonymous visitors are
+# redirected to the login page (303) and non-admin users get a 403.
+router = APIRouter(
+    prefix="/admin",
+    tags=["admin"],
+    dependencies=[Depends(require_admin_context)],
+)
+
+_ADMIN_RETURN_PREFIX = "/admin/"
+
+
+def _safe_admin_return_to(raw: object, fallback: str) -> str:
+    """Only allow redirects back into the admin area (no open redirect)."""
+    candidate = str(raw or "").strip()
+    if (
+        not candidate.startswith(_ADMIN_RETURN_PREFIX)
+        or "\\" in candidate
+        or any(ord(ch) < 32 for ch in candidate)
+    ):
+        return fallback
+    return candidate
 
 
 @router.get("")
@@ -551,6 +572,7 @@ async def resolve_report(
     user: User | None = Depends(get_current_user),
 ):
     form = await request.form()
+    validate_csrf(request, str(form.get("csrf_token") or "") or None)
     action = str(form.get("action", ""))
 
     report = (
@@ -624,5 +646,7 @@ async def resolve_report(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown action")
 
     await db.commit()
-    return_to = str(form.get("return_to") or f"/admin/users/{report.user_id}/inspect")
+    return_to = _safe_admin_return_to(
+        form.get("return_to"), f"/admin/users/{report.user_id}/inspect"
+    )
     return RedirectResponse(url=return_to, status_code=status.HTTP_303_SEE_OTHER)

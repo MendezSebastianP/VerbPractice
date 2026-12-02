@@ -264,8 +264,21 @@ def test_admin_content_crud_flow(client: TestClient, smoke_user: dict[str, str])
     ).status_code == 200
 
 
-def test_non_admin_users_cannot_access_admin_api_but_legacy_admin_is_open(
+LEGACY_ADMIN_GET_PATHS = [
+    "/admin",
+    "/admin/",
+    "/admin/monitor",
+    "/admin/monitor/panel",
+    "/admin/api/live",
+    "/admin/users",
+    "/admin/users/1/inspect",
+    "/admin/reports",
+]
+
+
+def test_non_admin_users_cannot_access_admin_api_or_legacy_admin(
     client: TestClient,
+    smoke_user: dict[str, str],
     circle_user: dict[str, str],
 ):
     login = _api_login(client, circle_user["username"], circle_user["password"])
@@ -275,5 +288,56 @@ def test_non_admin_users_cannot_access_admin_api_but_legacy_admin_is_open(
     assert response.status_code == 403
     assert response.json()["detail"] == "Admin access required"
 
-    legacy_response = client.get("/admin/monitor")
-    assert legacy_response.status_code == 200
+    for path in LEGACY_ADMIN_GET_PATHS:
+        legacy_response = client.get(path, follow_redirects=False)
+        assert legacy_response.status_code == 403, path
+
+    resolve = client.post(
+        "/admin/reports/1/resolve",
+        data={"action": "dismiss", "csrf_token": login["csrf_token"]},
+        follow_redirects=False,
+    )
+    assert resolve.status_code == 403
+
+
+def test_anonymous_visitors_are_redirected_away_from_legacy_admin(
+    client: TestClient,
+    smoke_user: dict[str, str],
+):
+    for path in LEGACY_ADMIN_GET_PATHS:
+        response = client.get(path, follow_redirects=False)
+        assert response.status_code == 303, path
+        assert response.headers["location"] == "/auth/login", path
+
+    resolve = client.post(
+        "/admin/reports/1/resolve",
+        data={"action": "delete_translation"},
+        follow_redirects=False,
+    )
+    assert resolve.status_code == 303
+    assert resolve.headers["location"] == "/auth/login"
+
+
+def test_admin_report_resolution_requires_csrf(
+    client: TestClient,
+    smoke_user: dict[str, str],
+):
+    _api_login(client, smoke_user["username"], smoke_user["password"])
+    assert client.get("/admin/reports").status_code == 200
+
+    response = client.post(
+        "/admin/reports/999999999/resolve",
+        data={"action": "dismiss"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid CSRF token"
+
+
+def test_admin_return_to_only_allows_admin_paths():
+    from app.routers.admin import _safe_admin_return_to
+
+    fallback = "/admin/users/1/inspect"
+    assert _safe_admin_return_to("/admin/reports?status=pending", fallback) == "/admin/reports?status=pending"
+    for bad in ["https://evil.example", "//evil.example", "/app/dashboard", "", None, "/admin/\\evil", "/admin/\r\nX: y"]:
+        assert _safe_admin_return_to(bad, fallback) == fallback

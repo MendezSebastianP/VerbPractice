@@ -2,14 +2,47 @@ import asyncio
 from datetime import date
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy.engine import make_url
 
-from app.core.security import hash_password
-from app.db.base import Base
-from app.db.models import Language, User, UserProfile, Verb, VerbConjugation, VerbTranslation, Word, WordTranslation
-from app.db.session import AsyncSessionLocal, engine
-from app.main import app
+from app.core.config import settings as _settings
+
+# Safety guard: these tests create users (some of them admins with a
+# well-known password) and write fixture rows. They must NEVER run against the
+# production database. Settings also read .env, so an unset DATABASE_URL would
+# silently point at production — check the *effective* configuration.
+PRODUCTION_DATABASE_NAMES = {"verbpractice"}
+
+
+def _refuse_production_database() -> None:
+    reasons = []
+    if _settings.app_env.strip().lower() in {"production", "prod"}:
+        reasons.append(f"APP_ENV={_settings.app_env}")
+    try:
+        database_name = make_url(_settings.database_url).database or ""
+    except Exception:  # pragma: no cover - malformed URL
+        database_name = ""
+    if database_name in PRODUCTION_DATABASE_NAMES:
+        reasons.append(f"database '{database_name}' is the production database")
+    if reasons:
+        pytest.exit(
+            "Refusing to run the test suite: "
+            + "; ".join(reasons)
+            + ". Use a dedicated database, e.g. APP_ENV=test "
+            "DATABASE_URL=postgresql+asyncpg://postgres:<password>@localhost:5432/verbpractice_test",
+            returncode=4,
+        )
+
+
+_refuse_production_database()
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+
+from app.core.security import hash_password  # noqa: E402
+from app.db.base import Base  # noqa: E402
+from app.db.models import Language, User, UserProfile, Verb, VerbConjugation, VerbTranslation, Word, WordTranslation  # noqa: E402
+from app.db.session import AsyncSessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
 
 TEST_PASSWORD = "smoke-pass-123"
 TEST_USERNAME = "smoke_qa"

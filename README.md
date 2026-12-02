@@ -119,7 +119,7 @@ ambiguous, the playground returns `uncertain` instead of auto-accepting the
 answer.
 
 Seeded credentials:
-- admin demo user: `demo` / `demo12345`
+- public demo user (NOT an admin): `demo` / `demo12345`
 
 Promote any existing user to admin:
 

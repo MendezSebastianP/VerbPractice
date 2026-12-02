@@ -51,16 +51,19 @@
             <td>
               {% if r.status == "pending" %}
                 <form method="post" action="/admin/reports/{{ r.id }}/resolve" style="display:inline;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="action" value="dismiss">
                   <input type="hidden" name="return_to" value="/admin/reports?status={{ current_filter }}">
                   <button type="submit" class="ghost-button">Dismiss</button>
                 </form>
                 <form method="post" action="/admin/reports/{{ r.id }}/resolve" style="display:inline;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="action" value="regenerate">
                   <input type="hidden" name="return_to" value="/admin/reports?status={{ current_filter }}">
                   <button type="submit" class="secondary-button">Regenerate</button>
                 </form>
                 <form method="post" action="/admin/reports/{{ r.id }}/resolve" style="display:inline;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="action" value="delete_translation">
                   <input type="hidden" name="return_to" value="/admin/reports?status={{ current_filter }}">
                   <button type="submit" class="ghost-button">Delete entry</button>

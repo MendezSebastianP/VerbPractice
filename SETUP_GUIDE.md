@@ -95,7 +95,7 @@ python scripts/curated_review_report.py
 This creates a demo user:
 - username: `demo`
 - password: `demo12345`
-- admin access: enabled
+- admin access: disabled (the demo password is public; use `make grant-admin` on your own account)
 
 Promote another user to admin:
 

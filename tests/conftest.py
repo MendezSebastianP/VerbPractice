@@ -254,6 +254,16 @@ def circle_user():
     return {"username": FRIEND_USERNAME, "password": TEST_PASSWORD}
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    # Login/register are rate-limited per client IP and every TestClient
+    # shares the same address: start each test with fresh counters.
+    from app.core.rate_limit import limiter
+
+    limiter.reset()
+    yield
+
+
 @pytest.fixture()
 def client():
     with TestClient(app) as test_client:

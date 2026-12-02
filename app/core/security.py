@@ -14,6 +14,9 @@ from app.db.session import get_db
 
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 SESSION_USER_KEY = "user_id"
+# Enforced for new accounts only; existing users keep logging in as before.
+MIN_PASSWORD_LENGTH = 10
+PASSWORD_TOO_SHORT_MESSAGE = f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
 
 
 def hash_password(raw_password: str) -> str:

@@ -14,8 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.csrf import get_or_create_csrf_token, validate_csrf
 from app.core.languages import LANGUAGE_DEFINITIONS, format_direction_label
-from app.core.rate_limit import CHAT_RATE_LIMIT, limiter, user_or_ip_key
+from app.core.rate_limit import (
+    CHAT_RATE_LIMIT,
+    LOGIN_RATE_LIMIT,
+    REGISTER_RATE_LIMIT,
+    limiter,
+    user_or_ip_key,
+)
 from app.core.security import (
+    MIN_PASSWORD_LENGTH,
+    PASSWORD_TOO_SHORT_MESSAGE,
     SESSION_USER_KEY,
     attach_profile_if_missing,
     get_current_user,
@@ -628,6 +636,7 @@ async def bootstrap(
 
 
 @router.post("/auth/login")
+@limiter.limit(LOGIN_RATE_LIMIT)
 async def login(
     request: Request,
     payload: CredentialsPayload,
@@ -659,6 +668,7 @@ async def login(
 
 
 @router.post("/auth/register")
+@limiter.limit(REGISTER_RATE_LIMIT)
 async def register(
     request: Request,
     payload: RegisterPayload,
@@ -669,6 +679,8 @@ async def register(
 
     if not username:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username is required")
+    if len(payload.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=PASSWORD_TOO_SHORT_MESSAGE)
     if payload.password != payload.confirm_password:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Passwords do not match")
 

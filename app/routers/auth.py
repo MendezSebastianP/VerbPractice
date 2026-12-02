@@ -6,7 +6,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.csrf import validate_csrf
-from app.core.security import SESSION_USER_KEY, hash_password, verify_password
+from app.core.rate_limit import LOGIN_RATE_LIMIT, REGISTER_RATE_LIMIT, limiter
+from app.core.security import (
+    MIN_PASSWORD_LENGTH,
+    PASSWORD_TOO_SHORT_MESSAGE,
+    SESSION_USER_KEY,
+    hash_password,
+    verify_password,
+)
 from app.db.models import User, UserProfile
 from app.db.session import get_db
 from app.routers.common import render_template
@@ -20,6 +27,7 @@ async def register_page(request: Request):
 
 
 @router.post("/register")
+@limiter.limit(REGISTER_RATE_LIMIT)
 async def register_action(
     request: Request,
     username: str = Form(...),
@@ -33,6 +41,9 @@ async def register_action(
 
     if not username:
         return render_template(request, "auth/register.html", {"error": "Username is required."})
+
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return render_template(request, "auth/register.html", {"error": PASSWORD_TOO_SHORT_MESSAGE})
 
     if password != confirm_password:
         return render_template(request, "auth/register.html", {"error": "Passwords do not match."})
@@ -59,6 +70,7 @@ async def login_page(request: Request):
 
 
 @router.post("/login")
+@limiter.limit(LOGIN_RATE_LIMIT)
 async def login_action(
     request: Request,
     username: str = Form(...),
